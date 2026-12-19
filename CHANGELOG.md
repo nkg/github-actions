@@ -27,6 +27,14 @@ project uses [SemVer](https://semver.org/) for the `vMAJOR.MINOR.PATCH` tags.
   GitHub refuses a PR that edits workflow files for lack of `workflows`, that
   PR is merged with `GITHUB_TOKEN` as before, with a warning. With the input
   empty nothing changes. Tested by `tests/dependabot-merge.test.sh`.
+- **`container-security.yml` can report without failing** (`fail-on-findings`,
+  default `true`, so nothing changes for current callers). Most findings in
+  third-party images are OS packages or Go runtimes the publisher has not
+  rebuilt yet. Even their newest tags fail. sproncy-distillery had failed
+  every weekly run since November on images it cannot patch. With `false` the
+  scan still runs, the scan step still shows its table, and each image with
+  findings gets a warning annotation, but the job passes. Covered by a new
+  `integration-container-security-report-only` self-test job.
 
 ## [3.8.0] - 2026-11-19
 

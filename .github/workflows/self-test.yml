@@ -175,3 +175,16 @@ jobs:
       runs-on: '["ubuntu-latest"]'
       image-list: hello-world:latest
       upload-sarif: false
+
+  # fail-on-findings: false must leave the job green on an image that has
+  # findings. alpine:3.10.0 is ~3 MB and carries fixed CRITICAL/HIGH CVEs, so
+  # the scan step fails and only the report-only switch keeps the job passing.
+  integration-container-security-report-only:
+    uses: ./.github/workflows/container-security.yml
+    permissions:
+      contents: read
+    with:
+      runs-on: '["ubuntu-latest"]'
+      image-list: alpine:3.10.0
+      upload-sarif: false
+      fail-on-findings: false
