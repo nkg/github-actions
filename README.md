@@ -161,7 +161,7 @@ steps:
 | `ansible.yml`         | ansible-lint + syntax check                                      |
 | `molecule.yml`        | Matrix `molecule test` across Ansible roles                      |
 | `toml-lint.yml`       | taplo fmt --check + Python tomllib parse over all `.toml` files  |
-| `docker-build.yml`    | buildx multi-arch build + push to GHCR, optional build-secrets + private-deps |
+| `docker-build.yml`    | buildx multi-arch build + push to GHCR, optional build-secrets + private-deps, optional skip when nothing in the image changed |
 | `compose-validate.yml`| `docker compose config` across profiles (DinD-safe pattern)      |
 | `komodo-deploy.yml`   | POST to Komodo's /api/execute; optional poll-until-complete      |
 

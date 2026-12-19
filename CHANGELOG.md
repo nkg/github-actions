@@ -6,6 +6,19 @@ project uses [SemVer](https://semver.org/) for the `vMAJOR.MINOR.PATCH` tags.
 
 ## [Unreleased]
 
+### Added
+
+- **`docker-build.yml` can skip the build when nothing in the image changed**
+  (`build-if-changed`, plus `pr-build-if-changed` for a narrower list on pull
+  requests). Callers rebuilt and re-tagged `latest` on every merge, including
+  ones that only bumped a workflow. On the default branch the comparison is
+  with the commit `:latest` was built from (its
+  `org.opencontainers.image.revision` label), not the previous push, so
+  changes from a failed or superseded run still ship. Anything it can't
+  decide builds. A trigger's own `paths:` can't do this: it would skip the
+  tests as well. With the inputs empty nothing changes, beyond a skipped
+  `changes` job in the run. Tested by `tests/docker-build-if-changed.test.sh`.
+
 ## [3.8.0] - 2026-11-19
 
 ### Added
