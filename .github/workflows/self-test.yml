@@ -40,6 +40,14 @@ jobs:
       - name: Dependabot merge gate decisions
         run: ./tests/dependabot-gate.test.sh
 
+  docker-build-if-changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Docker build skip decisions
+        run: ./tests/docker-build-if-changed.test.sh
+
   composite-actions-syntax:
     runs-on: ubuntu-latest
     timeout-minutes: 10

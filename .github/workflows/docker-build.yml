@@ -96,6 +96,27 @@ on:
         description: "Days to retain uploaded artifacts. Lower values free the account-wide Actions storage quota sooner."
         type: number
         default: 7
+      build-if-changed:
+        description: |
+          Newline-separated git pathspecs. When set, the build is skipped if
+          none of them changed. On the default branch that means since the
+          commit `:latest` was built from; on a pull request, since its base.
+          Tags, manual runs, re-runs and other branches always build. Listing
+          what to leave out is safest, because a new file then still builds:
+              .
+              :(exclude,glob)**/*.md
+              :(exclude).github
+          Only exclude files that .dockerignore or the Dockerfile keep out of
+          the image. Empty = always build (existing behaviour).
+        type: string
+        default: ""
+      pr-build-if-changed:
+        description: |
+          Pathspecs to use on pull requests instead of `build-if-changed`,
+          e.g. only the Dockerfile and lockfiles. Ignored unless
+          `build-if-changed` is set. Empty = same as `build-if-changed`.
+        type: string
+        default: ""
     secrets:
       registry-username:
         description: "Registry username (defaults to github.actor when unset)"
@@ -108,7 +129,102 @@ on:
         required: false
 
 jobs:
+  # Decides whether `build` runs, for callers that set `build-if-changed`. A
+  # job of its own so that a skipped build costs no QEMU setup or token. Only
+  # an explicit `build=false` skips: if this job fails, the image is built.
+  changes:
+    if: inputs.build-if-changed != ''
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+      - name: Login to ${{ inputs.registry }}
+        if: inputs.push
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.registry-username || github.actor }}
+          password: ${{ secrets.registry-password || secrets.GITHUB_TOKEN }}
+      # Tested by tests/docker-build-if-changed.test.sh, which runs this block
+      # verbatim. No bash 4 features: macOS runners have 3.2.
+      - name: Decide whether to build
+        id: decide
+        shell: bash
+        env:
+          PATHS: ${{ inputs.build-if-changed }}
+          PR_PATHS: ${{ inputs.pr-build-if-changed }}
+          IMAGE: ${{ inputs.registry }}/${{ inputs.image-name }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_REF: refs/heads/${{ github.event.repository.default_branch }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$ATTEMPT" != "1" ]; then
+            # The first attempt may have moved :latest and then failed to sign
+            # it, so :latest says nothing about whether that run finished.
+            why="this is a re-run"
+          elif [ "$EVENT" = "pull_request" ]; then
+            why="the pull request's base is unknown"
+            base="$(git rev-parse --verify --quiet 'HEAD^1')" || base=""
+            PATHS="${PR_PATHS:-$PATHS}"
+          elif [ "$REF" = "$DEFAULT_REF" ] &&
+               { [ "$EVENT" = "push" ] || [ "$EVENT" = "repository_dispatch" ]; }; then
+            # Compare with the commit :latest was built from, not the previous
+            # push: that one's run may have failed or been replaced by a newer
+            # one, and its changes still have to ship. `..` finds the label in
+            # both the single- and the multi-platform form of `.Image`.
+            why="the commit :latest was built from is unknown"
+            image="$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+            base="$(docker buildx imagetools inspect "$image:latest" --format '{{json .Image}}' |
+              jq -r 'first(.. | objects | .Labels?["org.opencontainers.image.revision"]? // empty)')" || base=""
+          else
+            why="$EVENT on $REF always builds"
+          fi
+
+          if [ -n "$base" ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            why="$base is not in this repository's history"
+            base=""
+          fi
+
+          specs=()
+          while IFS= read -r spec; do
+            spec="$(printf '%s' "$spec" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            [ -n "$spec" ] && specs+=("$spec")
+          done <<< "$PATHS"
+
+          build=true
+          if [ -z "$base" ]; then
+            echo "Building: $why."
+          elif [ "${#specs[@]}" -eq 0 ]; then
+            echo "Building: no paths to compare."
+          else
+            # A bad pathspec fails here, which turns the job red and builds.
+            changed="$(git diff --name-only "$base" HEAD -- "${specs[@]}")"
+            if [ -n "$changed" ]; then
+              echo "Building: changed since $base:"
+              printf '%s\n' "$changed"
+            else
+              build=false
+              echo "Not building: none of the paths changed since $base."
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: changes
+    # !cancelled() because `changes` is skipped when the input is empty, and a
+    # skipped `needs` would otherwise skip this job too.
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: ${{ fromJSON(inputs.runs-on) }}
     timeout-minutes: 45
     permissions:

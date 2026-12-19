@@ -217,6 +217,36 @@ jobs:
       DEPS_READER_PRIVATE_KEY: ${{ secrets.DEPS_READER_PRIVATE_KEY }}
 ```
 
+Build only when **something in the image changed**. On the default branch this
+compares with the commit `:latest` was built from, so changes from a failed or
+superseded run still ship with the next one. Tags, manual runs, re-runs and
+other branches always build:
+
+```yaml
+jobs:
+  image:
+    uses: nkg/github-actions/.github/workflows/docker-build.yml@v3
+    with:
+      image-name: ${{ github.repository }}
+      push: ${{ github.event_name != 'pull_request' }}
+      # List what to leave out, so a new file still triggers a build. Only
+      # exclude what .dockerignore or the Dockerfile keeps out of the image.
+      build-if-changed: |
+        .
+        :(exclude,glob)**/*.md
+        :(exclude).github
+      # Optional: on pull requests, build only when the recipe changes.
+      pr-build-if-changed: |
+        Dockerfile
+        .dockerignore
+        go.mod
+        go.sum
+```
+
+A skipped commit gets no image of its own, so don't deploy by commit sha
+without checking that the tag exists. A job that `needs` this one runs whether
+or not it built; the `digest` output is empty when it didn't.
+
 ## Ansible
 
 ```yaml
