@@ -18,6 +18,15 @@ project uses [SemVer](https://semver.org/) for the `vMAJOR.MINOR.PATCH` tags.
   decide builds. A trigger's own `paths:` can't do this: it would skip the
   tests as well. With the inputs empty nothing changes, beyond a skipped
   `changes` job in the run. Tested by `tests/docker-build-if-changed.test.sh`.
+- **`dependabot-auto-merge.yml` can merge as a GitHub App**
+  (`merge-app-client-id`, with the `MERGE_APP_PRIVATE_KEY` secret). GitHub
+  starts no `push` workflows for a merge made with `GITHUB_TOKEN`, so after
+  an auto-merge nothing tested, built or published the default branch until
+  the next human merge. An App's merge is an ordinary push. The token is
+  limited to the calling repo, with contents and pull-requests only; if
+  GitHub refuses a PR that edits workflow files for lack of `workflows`, that
+  PR is merged with `GITHUB_TOKEN` as before, with a warning. With the input
+  empty nothing changes. Tested by `tests/dependabot-merge.test.sh`.
 
 ## [3.8.0] - 2026-11-19
 

@@ -729,6 +729,21 @@ jobs:
 
 The `if:` guard (Dependabot actor + successful run) lives inside the reusable, so the stub stays this small. Major-bump gating on this path is best-effort from the PR title: **grouped** updates can't be classified from the title and are treated as non-major. Keep majors manual where that matters, or set `auto-merge-major: true` to merge them too.
 
+**Run CI on the default branch after a merge.** GitHub starts no `push` workflows for a merge made with `GITHUB_TOKEN`, which is what this workflow uses by default. So after an auto-merge nothing tests the default branch or publishes its image until someone merges by hand. To fix that, merge as a GitHub App:
+
+```yaml
+    with:
+      use-auto-merge: false
+      required-workflows: ci.yml secret-scan.yml
+      merge-app-client-id: Iv23li...        # public, from the App's page
+    secrets:
+      MERGE_APP_PRIVATE_KEY: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+```
+
+- **App permissions:** Contents and Pull requests, both read and write, installed on the calling repo. It doesn't need Workflows: if GitHub refuses a PR that edits workflow files, the job merges that one with `GITHUB_TOKEN` and warns that no push workflows will run. (With native auto-merge, GitHub does the merge later, so a refusal at that point isn't caught.)
+- **Where the key goes:** an Actions secret for the `workflow_run` stub, a **Dependabot** secret for the `pull_request` one. If the client ID is set and the key is missing, the job fails.
+- **Deploys:** if a push to the default branch publishes something that deploys by itself, Dependabot merges now deploy too.
+
 ### Dependabot uv lockfile
 
 When Dependabot bumps a `uv` dependency, regenerate `uv.lock` on the PR branch so the resolved graph stays in sync. The actor guard lives in the reusable; the stub just supplies the trigger and `contents: write` (Dependabot runs get a read-only token by default). Pass `directories` for a monorepo with one lockfile per subproject.

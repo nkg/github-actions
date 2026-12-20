@@ -88,6 +88,25 @@ on:
           must have succeeded.
         type: string
         default: ""
+      merge-app-client-id:
+        description: |
+          Optional. Client ID of a GitHub App to merge as, with the
+          MERGE_APP_PRIVATE_KEY secret. GitHub starts no `push` workflows for
+          a merge made with GITHUB_TOKEN, so by default nothing tests, builds
+          or publishes the default branch after these merges. An App's merge
+          is an ordinary push. That includes any deploy the push leads to.
+          The installation needs Contents and Pull requests: read and write.
+          Empty (default): merge with GITHUB_TOKEN, as before.
+        type: string
+        default: ""
+    secrets:
+      MERGE_APP_PRIVATE_KEY:
+        description: |
+          Private key of the App named by merge-app-client-id. Required only
+          when that input is set; the job then fails without it, rather than
+          quietly merging with GITHUB_TOKEN. On the pull_request path it must
+          be a Dependabot secret: Dependabot's runs can't read Actions secrets.
+        required: false
 
 jobs:
   # Runs only when the caller names required workflows. It declares no
@@ -241,7 +260,20 @@ jobs:
           fi
           echo "is_major=$is_major" >> "$GITHUB_OUTPUT"
 
+      # Scoped to this repo, and without `workflows`: see the fallback below.
+      - name: Mint merge token
+        id: merge-token
+        if: steps.pr.outputs.skip != '1' && inputs.merge-app-client-id != ''
+        uses: nkg/github-actions/.github/actions/setup-token@v3
+        with:
+          app-client-id: ${{ inputs.merge-app-client-id }}
+          app-private-key: ${{ secrets.MERGE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Merge
+        id: merge
         if: |
           steps.pr.outputs.skip != '1' && (
             inputs.auto-merge-major ||
@@ -249,7 +281,8 @@ jobs:
             (github.event_name == 'workflow_run' && steps.title.outputs.is_major != 'yes')
           )
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.merge-token.outputs.token || secrets.GITHUB_TOKEN }}
+          FALLBACK_TOKEN: ${{ steps.merge-token.outputs.token && secrets.GITHUB_TOKEN || '' }}
           REPO: ${{ github.repository }}
           PR: ${{ steps.pr.outputs.number }}
           STRATEGY: ${{ inputs.merge-strategy }}
@@ -260,10 +293,24 @@ jobs:
             squash|merge|rebase) ;;
             *) echo "::error::invalid merge-strategy: $STRATEGY (expected squash|merge|rebase)"; exit 1 ;;
           esac
-          if [ "$USE_AUTO" = "true" ]; then
-            # Native auto-merge: queues the merge until required checks pass.
-            gh pr merge --auto --"$STRATEGY" --repo "$REPO" "$PR"
-          else
-            # Immediate merge — only reached on workflow_run after CI succeeded.
-            gh pr merge --"$STRATEGY" --repo "$REPO" "$PR"
+          args=(--"$STRATEGY" --repo "$REPO" "$PR")
+          # Native auto-merge queues the merge until required checks pass.
+          # Without it the merge is immediate: only reached on workflow_run,
+          # after CI succeeded.
+          if [ "$USE_AUTO" = "true" ]; then args=(--auto "${args[@]}"); fi
+
+          if err=$(gh pr merge "${args[@]}" 2>&1); then
+            echo "$err"
+            exit 0
           fi
+          echo "$err" >&2
+          # GitHub can refuse an App's merge of a PR that edits workflow files
+          # unless the App has Workflows: write, which would let its key
+          # rewrite CI. GITHUB_TOKEN may merge those PRs, so use it for them.
+          # Any other failure is a real one.
+          if [ -n "$FALLBACK_TOKEN" ] && [[ "$err" == *without*workflows*permission* ]]; then
+            echo "::warning::merging #$PR with GITHUB_TOKEN because it edits workflow files; no push workflows will run for this merge"
+            GH_TOKEN="$FALLBACK_TOKEN" gh pr merge "${args[@]}"
+            exit 0
+          fi
+          exit 1
