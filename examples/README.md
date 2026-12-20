@@ -480,6 +480,15 @@ jobs:
 
 > Grant the two extra scopes whenever `upload-sarif` is `true`. Because the reusable no longer declares them itself, forgetting them fails at the upload step (403) rather than at startup, which is easier to miss.
 
+**Scanning third-party images you don't build?** Their findings are mostly OS packages the publisher hasn't rebuilt yet, so even the newest tag often fails and nothing you change can turn the job green. Pass `fail-on-findings: false`: the scan still runs and each image with findings gets a warning annotation, but the job passes. Keep the default (`true`) for images you build yourself.
+
+```yaml
+    with:
+      compose-file: docker-compose.yml
+      upload-sarif: false
+      fail-on-findings: false
+```
+
 ### Trivy repo scan (filesystem + IaC)
 
 Complement to `container-security.yml`. Scans the checked-out repo for lockfile CVEs (`scan-type: fs`) or IaC misconfigurations in Terraform/Kubernetes/Dockerfile/Helm (`scan-type: config`). Aqua merged `tfsec` into Trivy — `scan-type: config` is the maintained successor and covers the same Terraform checks.

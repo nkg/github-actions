@@ -49,6 +49,16 @@ on:
         description: "Comma-separated severities that fail the build"
         type: string
         default: "CRITICAL,HIGH"
+      fail-on-findings:
+        description: |
+          Fail the job when an image has findings at `severity`. Set false
+          for third-party images you pull but do not build: their findings
+          are mostly OS packages the publisher has not rebuilt yet, which no
+          change in the caller can fix, so a hard gate only stays red. With
+          false the scan still runs and each image with findings gets a
+          warning annotation on the run.
+        type: boolean
+        default: true
       ignore-unfixed:
         description: "Skip vulnerabilities that don't yet have a fix"
         type: boolean
@@ -126,6 +136,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Trivy scan (table)
+        id: scan
+        # Report-only callers keep exit-code 1, so the step outcome still says
+        # whether there were findings, and the step after this turns that into
+        # a warning instead of a failed job.
+        continue-on-error: ${{ !inputs.fail-on-findings }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ matrix.image }}
@@ -133,6 +148,13 @@ jobs:
           exit-code: '1'
           severity: ${{ inputs.severity }}
           ignore-unfixed: ${{ inputs.ignore-unfixed }}
+
+      - name: Warn about findings (report-only)
+        if: steps.scan.outcome == 'failure' && !inputs.fail-on-findings
+        env:
+          IMG: ${{ matrix.image }}
+          SEVERITY: ${{ inputs.severity }}
+        run: echo "::warning title=Trivy (report-only)::$IMG has $SEVERITY findings; see the scan step's table."
 
       - name: Compute safe filename
         if: always() && inputs.upload-sarif && github.event_name != 'pull_request'
